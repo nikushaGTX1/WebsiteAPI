@@ -1,3 +1,7 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+using Website_API.Data;
 using Website_API.Models;
 using Website_API.Services;
 using Xunit;
@@ -112,6 +116,45 @@ public class WalkingRouteTests
         Assert.Equal(9, apartment.MetroDistanceMinutes);
         Assert.Contains("Delisi", apartment.NearbyPlaceNames);
         Assert.Null(apartment.ParkDistanceMinutes);
+    }
+
+    [Fact]
+    public async Task PinlessListingsGetTheirGeocodedPointSavedOnce()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
+        await using var db = new AppDbContext(options);
+        db.Apartments.AddRange(
+            new Apartment { Id = 1, Title = "Measured", Address = "Chitadze 9", District = "Mtatsminda", City = "Tbilisi", WalkingRoutesStatus = WalkingRouteStatus.Completed, MetroDistanceMinutes = 6 },
+            new Apartment { Id = 2, Title = "Never measured", Address = "Pekini 10", District = "Vake", City = "Tbilisi" },
+            new Apartment { Id = 3, Title = "Has pin", Address = "Vazha 1", City = "Tbilisi", PropertyLatitude = 41.70, PropertyLongitude = 44.75 },
+            new Apartment { Id = 4, Title = "Outside Tbilisi answer", Address = "Nowhere 1", City = "Tbilisi" });
+        await db.SaveChangesAsync();
+
+        var calls = new List<string>();
+        var http = new HttpClient(new StubHandler((request, _) =>
+        {
+            var url = request.RequestUri!.ToString();
+            calls.Add(url);
+            var (lat, lng) = url.Contains("Nowhere") ? (42.29, 43.29) : (41.69, 44.79); // Chiatura vs Tbilisi
+            var body = $"{{\"status\":\"OK\",\"results\":[{{\"geometry\":{{\"location\":{{\"lat\":{lat.ToString(System.Globalization.CultureInfo.InvariantCulture)},\"lng\":{lng.ToString(System.Globalization.CultureInfo.InvariantCulture)}}}}}}}]}}";
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(body) });
+        }));
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["GoogleMaps:ApiKey"] = "test" }).Build();
+        var service = new ApartmentWalkingRouteService(db, http, config, NullLogger<ApartmentWalkingRouteService>.Instance);
+
+        var toMeasure = await service.SaveMissingPinsAsync(CancellationToken.None);
+
+        Assert.Equal(3, calls.Count); // the listing with a pin is not looked up
+        Assert.Equal([2], toMeasure); // the measured one keeps its minutes
+        var measured = await db.Apartments.FindAsync(1);
+        Assert.Equal(41.69, measured!.PropertyLatitude);
+        Assert.Equal(6, measured.MetroDistanceMinutes);
+        Assert.Equal("41.690000,44.790000", measured.WalkingRoutesOriginKey);
+        Assert.Null((await db.Apartments.FindAsync(4))!.PropertyLatitude); // a Chiatura answer is not saved
+
+        calls.Clear();
+        Assert.Empty(await service.SaveMissingPinsAsync(CancellationToken.None));
+        Assert.Single(calls); // next start: only the address Google could not place is tried again
     }
 
     [Fact]

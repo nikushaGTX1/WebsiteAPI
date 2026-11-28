@@ -42,6 +42,24 @@ public sealed class WalkingRouteWorker : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        // Pinless old listings get a saved pin once (a few Geocoding requests; nothing to do
+        // on later starts once every listing has a pin).
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(20), stoppingToken); // let migrations finish
+            using var scope = _scopes.CreateScope();
+            var service = scope.ServiceProvider.GetRequiredService<ApartmentWalkingRouteService>();
+            foreach (var id in await service.SaveMissingPinsAsync(stoppingToken)) _queue.Enqueue(id);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception exception)
+        {
+            _logger.LogError(exception, "Pin backfill failed.");
+        }
+
         await foreach (var apartmentId in _queue.Reader.ReadAllAsync(stoppingToken))
         {
             try
@@ -198,9 +216,11 @@ public sealed class ApartmentWalkingRouteService
                 await FinishAsync(apartment, WalkingRouteStatus.NoLocation, "No map pin and the address could not be found.", cancellationToken);
                 return;
             }
-            // Not written to the listing: its saved origin stays the address, so a later
-            // address edit is still seen as a location change.
+            // Saved as the listing's map pin, so no browser ever looks the address up again.
             (lat, lng) = point.Value;
+            apartment.PropertyLatitude = lat;
+            apartment.PropertyLongitude = lng;
+            apartment.WalkingRoutesOriginKey = OriginKey(apartment);
         }
         var origin = new Point(lat.Value, lng.Value);
         var now = DateTime.UtcNow;
@@ -387,6 +407,48 @@ public sealed class ApartmentWalkingRouteService
     private static string Trim(string? text, int max = 500) =>
         string.IsNullOrEmpty(text) ? "" : text.Length <= max ? text : text[..max];
 
+    /// <summary>
+    /// One-time backfill: listings uploaded before the map pin step have only an address, so
+    /// every visitor's browser geocoded it. Each is geocoded once here and the point is saved
+    /// as its map pin. Returns the listings that still need walking routes (never completed).
+    /// Listings already measured keep their minutes: they were measured from this same point.
+    /// </summary>
+    public async Task<List<int>> SaveMissingPinsAsync(CancellationToken cancellationToken)
+    {
+        var toMeasure = new List<int>();
+        if (string.IsNullOrWhiteSpace(_apiKey)) return toMeasure;
+        var pinless = await _context.Apartments
+            .Where(item => item.IsApproved &&
+                           (item.PropertyLatitude == null || item.PropertyLongitude == null) &&
+                           (item.Latitude == null || item.Longitude == null))
+            .OrderBy(item => item.Id)
+            .ToListAsync(cancellationToken);
+        int saved = 0, notFound = 0;
+        foreach (var apartment in pinless)
+        {
+            var point = await GeocodeAsync(apartment, cancellationToken);
+            if (point is null)
+            {
+                notFound++;
+                _logger.LogWarning("Pin backfill: address of apartment {ApartmentId} not found.", apartment.Id);
+                continue;
+            }
+            apartment.PropertyLatitude = point.Value.Item1;
+            apartment.PropertyLongitude = point.Value.Item2;
+            apartment.WalkingRoutesOriginKey = OriginKey(apartment);
+            await _context.SaveChangesAsync(cancellationToken);
+            saved++;
+            _logger.LogInformation("Pin backfill: apartment {ApartmentId} pinned at {Lat},{Lng}.",
+                apartment.Id, point.Value.Item1, point.Value.Item2);
+            if (apartment.WalkingRoutesStatus != WalkingRouteStatus.Completed) toMeasure.Add(apartment.Id);
+            await Task.Delay(TimeSpan.FromMilliseconds(200), cancellationToken);
+        }
+        if (pinless.Count > 0)
+            _logger.LogInformation("Pin backfill: {Saved} pinned, {NotFound} not found, {Queued} queued for walking routes.",
+                saved, notFound, toMeasure.Count);
+        return toMeasure;
+    }
+
     // ---------- Google requests ----------
 
     private async Task<(double, double)?> GeocodeAsync(Apartment apartment, CancellationToken cancellationToken)
@@ -450,7 +512,11 @@ public sealed class ApartmentWalkingRouteService
             {
                 var request = new HttpRequestMessage(HttpMethod.Post, PlacesNearbyUrl) { Content = JsonContent.Create(body, options: Json) };
                 request.Headers.Add("X-Goog-Api-Key", _apiKey);
-                request.Headers.Add("X-Goog-FieldMask", "places.displayName,places.location,places.rating,places.userRatingCount");
+                // Rating fields make a search "Nearby Search Enterprise" (dearer, 1,000 free a month
+                // instead of 5,000): asked for only where they are used, the café search.
+                request.Headers.Add("X-Goog-FieldMask", cafe
+                    ? "places.displayName,places.location,places.rating,places.userRatingCount"
+                    : "places.displayName,places.location");
                 return request;
             }, cancellationToken);
             var text = await response.Content.ReadAsStringAsync(cancellationToken);

@@ -907,8 +907,10 @@ public class ApartmentsController : ControllerBase
     [HttpPost("walking-routes/recalculate-missing")]
     public async Task<IActionResult> RecalculateMissingWalkingRoutes(CancellationToken cancellationToken)
     {
+        // Live listings only: unpublished rows are measured when they are approved or moved.
+        // (Without this filter one click queued every row in the table, 727 listings.)
         var ids = await _context.Apartments
-            .Where(item => item.WalkingRoutesStatus != WalkingRouteStatus.Completed)
+            .Where(item => item.IsApproved && item.WalkingRoutesStatus != WalkingRouteStatus.Completed)
             .OrderBy(item => item.Id)
             .Select(item => item.Id)
             .ToListAsync(cancellationToken);
@@ -1229,6 +1231,11 @@ public class ApartmentsController : ControllerBase
         await InvalidateApartmentCacheAsync(cancellationToken);
         // Now public: check it against clients' saved Velven Match searches.
         _matchQueue.Enqueue(apartment.Id);
+        // Hidden listings are skipped by the bulk refresh; one that was never fully measured is
+        // measured now that it is live.
+        if (apartment.WalkingRoutesStatus != WalkingRouteStatus.Completed &&
+            apartment.WalkingRoutesStatus != WalkingRouteStatus.Pending)
+            _walkingRoutes.Enqueue(apartment.Id);
 
         return Ok(new
         {
