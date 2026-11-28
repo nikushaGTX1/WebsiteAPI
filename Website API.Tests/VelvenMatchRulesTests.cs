@@ -34,6 +34,18 @@ public sealed class VelvenMatchRulesTests
     [Fact]
     public void NoBedroomChoiceAllowsAnyHome() => Assert.True(BedroomRule.Allows(9, []));
 
+    [Theory]
+    [InlineData(0, new[] { 0 }, true)]   // studio for a studio
+    [InlineData(4, new[] { 0 }, true)]   // studio = 1 bedroom, up to 3 more
+    [InlineData(5, new[] { 0 }, false)]
+    [InlineData(0, new[] { 1 }, true)]   // a studio listing fits a 1-bedroom request
+    [InlineData(0, new[] { 2 }, false)]
+    public void StudioCountsAsOneBedroom(int bedrooms, int[] wanted, bool allowed) =>
+        Assert.Equal(allowed, BedroomRule.Allows(bedrooms, wanted));
+
+    [Fact]
+    public void StylePrioritiesAreAccepted() => Assert.True(VelvenMatchPriorities.AreAllowed(["ModernStyle", "VintageStyle"]));
+
     [Fact]
     public void ScoreHasNoBudgetLocationOrBedroomPoints()
     {

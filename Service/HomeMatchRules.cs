@@ -39,9 +39,11 @@ public static class BedroomRule
 {
     public static bool Allows(int bedrooms, IReadOnlyCollection<int> wanted)
     {
-        var counts = wanted.Where(count => count > 0).ToList();
+        // A studio (0) counts as 1 bedroom, both in the request and in the listing.
+        var counts = wanted.Where(count => count >= 0).Select(count => Math.Max(1, count)).ToList();
         if (counts.Count == 0) return true;
-        return bedrooms >= counts.Min() && bedrooms <= counts.Max() + 3;
+        var listing = Math.Max(1, bedrooms);
+        return listing >= counts.Min() && listing <= counts.Max() + 3;
     }
 }
 
@@ -53,6 +55,7 @@ public static class VelvenMatchPriorities
         "SupermarketNearby", "PharmacyNearby", "EverydayServicesNearby", "PlaygroundNearby", "PublicTransportNearby",
         "CafesNearby", "EntertainmentNearby", "Workspace", "Parking", "QuietStreet", "AwayFromNightlife",
         "BalconyOrTerrace", "MultipleBathrooms", "SecurityOrConcierge", "ModernMaintainedBuilding", "IsolatedBedrooms",
+        "ModernStyle", "VintageStyle",
     };
 
     /// <summary>True when every ranked priority is one the questionnaire still offers.</summary>
