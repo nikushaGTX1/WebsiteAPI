@@ -98,6 +98,23 @@ public class WalkingRouteTests
     }
 
     [Fact]
+    public void ARefusedRequestKeepsTheValueTheListingHad()
+    {
+        var apartment = Listing();
+        apartment.MetroDistanceMinutes = 9;
+        apartment.ParkDistanceMinutes = 4;
+        apartment.NearbyPlaceNames = "{\"metroDistanceMinutes\":\"Delisi\"}";
+        ApartmentWalkingRouteService.ApplyToListing(apartment,
+        [
+            new() { DestinationKey = "metroDistanceMinutes", Category = "metro", Status = WalkingRouteStatus.Failed }, // Google said 429
+            new() { DestinationKey = "parkDistanceMinutes", Category = "park", Status = WalkingRouteStatus.NotFound }, // really none
+        ]);
+        Assert.Equal(9, apartment.MetroDistanceMinutes);
+        Assert.Contains("Delisi", apartment.NearbyPlaceNames);
+        Assert.Null(apartment.ParkDistanceMinutes);
+    }
+
+    [Fact]
     public void EveryUniversityOnTheWebsiteListHasACampusPoint()
     {
         Assert.Equal(30, UniversityDestinations.All.Length);

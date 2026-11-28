@@ -51,6 +51,9 @@ public sealed class WalkingRouteWorker : BackgroundService
                 await service.CalculateAsync(apartmentId, stoppingToken);
                 // Saved Velven Match searches are re-checked with the new walking times.
                 _matches.Enqueue(apartmentId);
+                // About 15 Places searches per listing: a pause keeps a bulk recalculation under
+                // Google's per-minute limit (it returned 429 when listings ran back to back).
+                await Task.Delay(TimeSpan.FromSeconds(3), stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -314,27 +317,35 @@ public sealed class ApartmentWalkingRouteService
     {
         var list = routes.ToList();
         var names = new Dictionary<string, string>();
-        var fixedMinutes = new SortedDictionary<string, int>(StringComparer.Ordinal);
-        int? Minutes(string key)
+        foreach (var (key, value) in NearbyPlaceNamesJson.Read(apartment.NearbyPlaceNames))
         {
+            var category = key.StartsWith("drive:", StringComparison.Ordinal) ? key[6..] : key;
+            if (list.Any(r => r.DestinationKey == category && r.Status == WalkingRouteStatus.Failed)) names[key] = value;
+        }
+        var fixedMinutes = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        // Completed: the new walk. Failed (Google refused the request, e.g. rate limit): keep the
+        // value the listing already had. NotFound / NoRoute: there really is no such walk.
+        int? Minutes(string key, int? current = null)
+        {
+            if (list.Any(r => r.DestinationKey == key && r.Status == WalkingRouteStatus.Failed)) return current;
             var row = list.FirstOrDefault(r => r.DestinationKey == key && r.Status == WalkingRouteStatus.Completed);
             if (row is null) return null;
             if (!string.IsNullOrWhiteSpace(row.DestinationName)) names[key] = row.DestinationName!;
             if (row.DrivingMinutes is int drive) names["drive:" + key] = drive.ToString(CultureInfo.InvariantCulture);
             return row.DurationMinutes;
         }
-        apartment.MetroDistanceMinutes = Minutes("metroDistanceMinutes");
-        apartment.GroceryDistanceMinutes = Minutes("groceryDistanceMinutes");
-        apartment.PharmacyDistanceMinutes = Minutes("pharmacyDistanceMinutes");
-        apartment.GymDistanceMinutes = Minutes("gymDistanceMinutes");
-        apartment.ParkDistanceMinutes = Minutes("parkDistanceMinutes");
-        apartment.CafeDistanceMinutes = Minutes("cafeDistanceMinutes");
-        apartment.SchoolDistanceMinutes = Minutes("schoolDistanceMinutes");
-        apartment.KindergartenDistanceMinutes = Minutes("kindergartenDistanceMinutes");
-        apartment.EvChargerDistanceMinutes = Minutes("evChargerDistanceMinutes");
-        apartment.PetStoreDistanceMinutes = Minutes("petStoreDistanceMinutes");
-        apartment.VeterinaryDistanceMinutes = Minutes("veterinaryDistanceMinutes");
-        apartment.BusStopDistanceMinutes = Minutes("busStopDistanceMinutes");
+        apartment.MetroDistanceMinutes = Minutes("metroDistanceMinutes", apartment.MetroDistanceMinutes);
+        apartment.GroceryDistanceMinutes = Minutes("groceryDistanceMinutes", apartment.GroceryDistanceMinutes);
+        apartment.PharmacyDistanceMinutes = Minutes("pharmacyDistanceMinutes", apartment.PharmacyDistanceMinutes);
+        apartment.GymDistanceMinutes = Minutes("gymDistanceMinutes", apartment.GymDistanceMinutes);
+        apartment.ParkDistanceMinutes = Minutes("parkDistanceMinutes", apartment.ParkDistanceMinutes);
+        apartment.CafeDistanceMinutes = Minutes("cafeDistanceMinutes", apartment.CafeDistanceMinutes);
+        apartment.SchoolDistanceMinutes = Minutes("schoolDistanceMinutes", apartment.SchoolDistanceMinutes);
+        apartment.KindergartenDistanceMinutes = Minutes("kindergartenDistanceMinutes", apartment.KindergartenDistanceMinutes);
+        apartment.EvChargerDistanceMinutes = Minutes("evChargerDistanceMinutes", apartment.EvChargerDistanceMinutes);
+        apartment.PetStoreDistanceMinutes = Minutes("petStoreDistanceMinutes", apartment.PetStoreDistanceMinutes);
+        apartment.VeterinaryDistanceMinutes = Minutes("veterinaryDistanceMinutes", apartment.VeterinaryDistanceMinutes);
+        apartment.BusStopDistanceMinutes = Minutes("busStopDistanceMinutes", apartment.BusStopDistanceMinutes);
 
         // Places to go out: the arithmetic mean of the walks that exist (same rule as everyday services).
         var outings = list
@@ -398,6 +409,25 @@ public sealed class ApartmentWalkingRouteService
         @"გადასახედ|სანახავი წერტილ|გზაჯვარედ|სამკუთხედ|წრიული|ავტოსადგომ|смотров|перекр[её]ст|развязк|треугольн|парковк",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    /// <summary>
+    /// Sends a Google request, waiting and retrying on a rate limit (429) or a server error (5xx):
+    /// 2 s, 6 s, then 20 s (or Google's Retry-After). The caller gets the last response.
+    /// </summary>
+    private async Task<HttpResponseMessage> SendWithRetryAsync(Func<HttpRequestMessage> build, CancellationToken cancellationToken)
+    {
+        var waits = new[] { 2, 6, 20 };
+        for (var attempt = 0; ; attempt++)
+        {
+            using var request = build();
+            var response = await _http.SendAsync(request, cancellationToken);
+            var retry = (int)response.StatusCode == 429 || (int)response.StatusCode >= 500;
+            if (!retry || attempt >= waits.Length) return response;
+            var wait = response.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(waits[attempt]);
+            response.Dispose();
+            await Task.Delay(wait, cancellationToken);
+        }
+    }
+
     private async Task<(string? Name, Point Location)?> FindNearestAsync(Point origin, string[] types, string category, CancellationToken cancellationToken)
     {
         foreach (var radius in new[] { 5000.0, 20000.0 })
@@ -410,12 +440,19 @@ public sealed class ApartmentWalkingRouteService
                 rankPreference = "DISTANCE",
                 locationRestriction = new { circle = new { center = new { latitude = origin.Latitude, longitude = origin.Longitude }, radius } },
             };
-            using var request = new HttpRequestMessage(HttpMethod.Post, PlacesNearbyUrl) { Content = JsonContent.Create(body, options: Json) };
-            request.Headers.Add("X-Goog-Api-Key", _apiKey);
-            request.Headers.Add("X-Goog-FieldMask", "places.displayName,places.location,places.rating,places.userRatingCount");
-            using var response = await _http.SendAsync(request, cancellationToken);
+            using var response = await SendWithRetryAsync(() =>
+            {
+                var request = new HttpRequestMessage(HttpMethod.Post, PlacesNearbyUrl) { Content = JsonContent.Create(body, options: Json) };
+                request.Headers.Add("X-Goog-Api-Key", _apiKey);
+                request.Headers.Add("X-Goog-FieldMask", "places.displayName,places.location,places.rating,places.userRatingCount");
+                return request;
+            }, cancellationToken);
             var text = await response.Content.ReadAsStringAsync(cancellationToken);
-            if (!response.IsSuccessStatusCode) throw new HttpRequestException($"Places {(int)response.StatusCode}");
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogWarning("Places {Category} returned {Status}: {Body}", category, (int)response.StatusCode, Trim(text, 300));
+                throw new HttpRequestException($"Places {(int)response.StatusCode}");
+            }
             var places = JsonSerializer.Deserialize<PlacesResponse>(text, Json)?.Places ?? [];
             var place = places
                 .Where(p => p.Location is not null)
@@ -439,10 +476,13 @@ public sealed class ApartmentWalkingRouteService
             destinations = destinations.Select(Waypoint).ToArray(),
             travelMode = mode,
         };
-        using var request = new HttpRequestMessage(HttpMethod.Post, RouteMatrixUrl) { Content = JsonContent.Create(body, options: Json) };
-        request.Headers.Add("X-Goog-Api-Key", _apiKey);
-        request.Headers.Add("X-Goog-FieldMask", "originIndex,destinationIndex,status,condition,distanceMeters,duration");
-        using var response = await _http.SendAsync(request, cancellationToken);
+        using var response = await SendWithRetryAsync(() =>
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, RouteMatrixUrl) { Content = JsonContent.Create(body, options: Json) };
+            request.Headers.Add("X-Goog-Api-Key", _apiKey);
+            request.Headers.Add("X-Goog-FieldMask", "originIndex,destinationIndex,status,condition,distanceMeters,duration");
+            return request;
+        }, cancellationToken);
         var text = await response.Content.ReadAsStringAsync(cancellationToken);
         if (!response.IsSuccessStatusCode)
         {

@@ -39,10 +39,12 @@ public static class BedroomRule
 {
     public static bool Allows(int bedrooms, IReadOnlyCollection<int> wanted)
     {
-        // A studio (0) counts as 1 bedroom, both in the request and in the listing.
-        var counts = wanted.Where(count => count >= 0).Select(count => Math.Max(1, count)).ToList();
+        // A studio (exactly 0) counts as 1 bedroom, both in the request and in the listing.
+        var counts = wanted.Where(count => count >= 0).Select(count => count == 0 ? 1 : count).ToList();
         if (counts.Count == 0) return true;
-        var listing = Math.Max(1, bedrooms);
+        // A negative count is broken data: not verifiable, so it is not passed off as a studio.
+        if (bedrooms < 0) return false;
+        var listing = bedrooms == 0 ? 1 : bedrooms;
         return listing >= counts.Min() && listing <= counts.Max() + 3;
     }
 }
