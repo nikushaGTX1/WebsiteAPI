@@ -457,6 +457,9 @@ namespace Website_API.Migrations
                     b.Property<string>("PhoneNumber")
                         .HasColumnType("text");
 
+                    b.Property<int?>("PlaygroundDistanceMinutes")
+                        .HasColumnType("integer");
+
                     b.Property<decimal>("Price")
                         .HasColumnType("numeric");
 
@@ -472,6 +475,9 @@ namespace Website_API.Migrations
                     b.Property<string>("Region")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<int?>("RestaurantDistanceMinutes")
+                        .HasColumnType("integer");
 
                     b.Property<int>("Rooms")
                         .HasColumnType("integer");

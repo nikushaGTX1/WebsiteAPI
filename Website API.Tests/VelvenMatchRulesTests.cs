@@ -9,7 +9,6 @@ namespace Website_API.Tests;
 public sealed class VelvenMatchRulesTests
 {
     [Theory]
-    [InlineData("MetroNearby")]
     [InlineData("ClinicNearby")]
     [InlineData("CityCenterNearby")]
     [InlineData("SelectedLocationNearby")]
@@ -21,7 +20,7 @@ public sealed class VelvenMatchRulesTests
 
     [Fact]
     public void CurrentPrioritiesAreAccepted() =>
-        Assert.True(VelvenMatchPriorities.AreAllowed(["PublicTransportNearby", "CafesNearby", "PlaygroundNearby", "OfficeNearby", "UniversityNearby"]));
+        Assert.True(VelvenMatchPriorities.AreAllowed(["MetroNearby", "PublicTransportNearby", "CafesNearby", "PlaygroundNearby", "OfficeNearby", "UniversityNearby"]));
 
     [Theory]
     [InlineData(1, false)]

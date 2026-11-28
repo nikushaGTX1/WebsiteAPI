@@ -18,7 +18,9 @@ public static class RentalBudgetPolicy
     public static decimal MaxRecommendedPrice(decimal budgetMax, string? propertyGoal)
     {
         var max = Math.Round(budgetMax, 2);
-        return max <= 0 ? max : max + Tolerance(max);
+        var rent = string.Equals(propertyGoal, "Rent", StringComparison.OrdinalIgnoreCase);
+        // Rentals only: +$150/+$200/+$300 would mean nothing on a $100,000 purchase.
+        return !rent || max <= 0 ? max : max + Tolerance(max);
     }
 
     /// <summary>A zero maximum means "no limit".</summary>
@@ -27,8 +29,9 @@ public static class RentalBudgetPolicy
 }
 
 /// <summary>
-/// The priority codes a Velven Match profile may rank. Metro (now general scoring), clinics,
-/// the city centre, a client-selected point and company lease were removed; the café and
+/// The priority codes a Velven Match profile may rank. Clinics, the city centre, a
+/// client-selected point and company lease were removed; metro is its own option (not
+/// "public transport", which is the bus stop); the café and
 /// playground variants were merged into CafesNearby and PlaygroundNearby.
 /// </summary>
 /// <summary>
@@ -53,7 +56,7 @@ public static class VelvenMatchPriorities
 {
     public static readonly HashSet<string> Allowed = new(StringComparer.Ordinal)
     {
-        "OfficeNearby", "SchoolNearby", "KindergartenNearby", "GymNearby", "ParkNearby", "UniversityNearby",
+        "MetroNearby", "OfficeNearby", "SchoolNearby", "KindergartenNearby", "GymNearby", "ParkNearby", "UniversityNearby",
         "SupermarketNearby", "PharmacyNearby", "EverydayServicesNearby", "PlaygroundNearby", "PublicTransportNearby",
         "CafesNearby", "EntertainmentNearby", "Workspace", "Parking", "QuietStreet", "AwayFromNightlife",
         "BalconyOrTerrace", "MultipleBathrooms", "SecurityOrConcierge", "ModernMaintainedBuilding", "IsolatedBedrooms",

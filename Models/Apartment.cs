@@ -185,6 +185,13 @@ public class Apartment
     // Walking minutes to the nearest bus stop (Velven Match "Public transport").
     public int? BusStopDistanceMinutes { get; set; }
 
+    // Walking minutes to the nearest playground (Velven Match "Children's or sports playground").
+    public int? PlaygroundDistanceMinutes { get; set; }
+
+    // Walking minutes to the nearest restaurant (averaged with the café for "Cafés, restaurants
+    // and meeting places").
+    public int? RestaurantDistanceMinutes { get; set; }
+
     // Mean walking minutes to the nearest bar, night club and cinema that were found
     // (Velven Match "Places to go out"). Measured at upload with the other walks.
     public int? EntertainmentDistanceMinutes { get; set; }

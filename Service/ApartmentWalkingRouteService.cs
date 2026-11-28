@@ -111,6 +111,8 @@ public sealed class ApartmentWalkingRouteService
         ("petStoreDistanceMinutes", "pet_store", ["pet_store"]),
         ("veterinaryDistanceMinutes", "veterinary", ["veterinary_care"]),
         ("busStopDistanceMinutes", "bus_stop", ["bus_stop"]),
+        ("playgroundDistanceMinutes", "playground", ["playground"]),
+        ("restaurantDistanceMinutes", "restaurant", ["restaurant"]),
         // Places to go out: their mean walk is the listing's EntertainmentDistanceMinutes.
         ("entertainment:bar", "entertainment", ["bar"]),
         ("entertainment:night_club", "entertainment", ["night_club"]),
@@ -166,6 +168,8 @@ public sealed class ApartmentWalkingRouteService
         apartment.PetStoreDistanceMinutes = null;
         apartment.VeterinaryDistanceMinutes = null;
         apartment.BusStopDistanceMinutes = null;
+        apartment.PlaygroundDistanceMinutes = null;
+        apartment.RestaurantDistanceMinutes = null;
         apartment.EntertainmentDistanceMinutes = null;
         apartment.UniversityDistanceMinutes = null;
         apartment.NearbyPlaceNames = null;
@@ -244,7 +248,7 @@ public sealed class ApartmentWalkingRouteService
         var house = Regex.IsMatch(apartment.Description ?? "", @"Type:\s*(Private house|Country house)", RegexOptions.IgnoreCase);
         var driveIndexes = destinations
             .Select((destination, index) => (destination, index))
-            .Where(item => item.destination.Category is not ("university" or "entertainment" or "bus_stop"))
+            .Where(item => item.destination.Category is not ("university" or "entertainment" or "bus_stop" or "playground" or "restaurant"))
             .Where(item => house || !walks.TryGetValue(item.index, out var walk) || walk.Minutes is null || walk.Minutes > MaxWalkMinutes)
             .Select(item => item.index)
             .ToList();
@@ -346,6 +350,8 @@ public sealed class ApartmentWalkingRouteService
         apartment.PetStoreDistanceMinutes = Minutes("petStoreDistanceMinutes", apartment.PetStoreDistanceMinutes);
         apartment.VeterinaryDistanceMinutes = Minutes("veterinaryDistanceMinutes", apartment.VeterinaryDistanceMinutes);
         apartment.BusStopDistanceMinutes = Minutes("busStopDistanceMinutes", apartment.BusStopDistanceMinutes);
+        apartment.PlaygroundDistanceMinutes = Minutes("playgroundDistanceMinutes", apartment.PlaygroundDistanceMinutes);
+        apartment.RestaurantDistanceMinutes = Minutes("restaurantDistanceMinutes", apartment.RestaurantDistanceMinutes);
 
         // Places to go out: the arithmetic mean of the walks that exist (same rule as everyday services).
         var outings = list

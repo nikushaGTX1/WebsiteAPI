@@ -13,7 +13,8 @@ public sealed class HomeMatchRulesTests
     [InlineData(1000, "Rent", 1200)]
     [InlineData(1999, "Rent", 2199)]
     [InlineData(2000, "Rent", 2300)]
-    [InlineData(3000, "Buy", 3300)]
+    [InlineData(3000, "Buy", 3000)]
+    [InlineData(100000, "Buy", 100000)]
     public void BudgetExcessLimitFollowsTheTable(decimal max, string goal, decimal expected)
     {
         Assert.Equal(expected, RentalBudgetPolicy.MaxRecommendedPrice(max, goal));
