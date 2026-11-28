@@ -34,7 +34,7 @@ public class ClientBoardTests
         budgetMin = 800, budgetMax = 1400, currency = "USD", gender = "Female", householdType = "Couple",
         adults, children = 0, childrenAgeGroups = Array.Empty<string>(), bedrooms = 2,
         bedroomChoices = new[] { 2 }, rentalDuration = "TwelveMonths", moveInTiming = "SpecificDate", moveInDate = "2026-11-01",
-        lifestyles = new[] { "RemoteWorker" }, topPriorities = new[] { "Workspace", "Parking", "ParkNearby", "QuietStreet", "MetroNearby" },
+        lifestyles = new[] { "RemoteWorker" }, topPriorities = new[] { "Workspace", "Parking", "ParkNearby", "QuietStreet", "PublicTransportNearby" },
         transportation = new[] { "Walking" }, apartmentStyle = "Modern",
         hasPet = pets, petType = pets ? "Dog" : "None", petTypes = pets ? new[] { "Dog" } : Array.Empty<string>(),
         dogSize = pets ? "Medium" : null, petCount = 1,

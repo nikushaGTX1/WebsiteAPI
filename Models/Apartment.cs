@@ -182,6 +182,13 @@ public class Apartment
     public int? PetStoreDistanceMinutes { get; set; }
     public int? VeterinaryDistanceMinutes { get; set; }
 
+    // Walking minutes to the nearest bus stop (Velven Match "Public transport").
+    public int? BusStopDistanceMinutes { get; set; }
+
+    // Mean walking minutes to the nearest bar, night club and cinema that were found
+    // (Velven Match "Places to go out"). Measured at upload with the other walks.
+    public int? EntertainmentDistanceMinutes { get; set; }
+
     // Names of the nearest places as JSON, keyed like the minutes fields
     // ({"groceryDistanceMinutes":"Carrefour", ...}). Measured once, at upload.
     [MaxLength(4000)]
@@ -205,7 +212,7 @@ public class Apartment
 
     /// <summary>
     /// Saved walking minutes to fixed destinations, for Velven Match:
-    /// {"university:iliauni":31,"city_center":22,...}. Copied from ApartmentWalkingRoute rows.
+    /// {"university:iliauni":31,"university:gtu":12,...}. Copied from ApartmentWalkingRoute rows.
     /// </summary>
     [MaxLength(4000)]
     public string? DestinationWalkingMinutes { get; set; }

@@ -46,6 +46,11 @@ public class AiHomeMatchController : ControllerBase
             });
         }
 
+        if (!VelvenMatchPriorities.AreAllowed(request.TopPriorities))
+        {
+            return BadRequest(new { message = "One of the chosen priorities is no longer offered." });
+        }
+
         if (request.Adults < 1)
         {
             return BadRequest(new
@@ -73,6 +78,9 @@ public class AiHomeMatchController : ControllerBase
                 RentalBudgetPolicy.IsWithinCeiling(apartment.Price, request.BudgetMax, request.PropertyGoal))
             // Pets: same rule as the website (an unticked "Pet friendly" box or a wrong pet type/size is a no).
             .Where(apartment => !rent || HomeMatchRequirements.PetPermission(apartment, pets, request.DogSize) != "prohibited")
+            // Bedrooms are a strict filter: the requested count up to 3 more, never fewer.
+            .Where(apartment => BedroomRule.Allows(apartment.Bedrooms,
+                request.BedroomChoices.Count > 0 ? request.BedroomChoices : request.Bedrooms is int one ? [one] : []))
             .Select(apartment => _scorer.Score(apartment, request))
             .OrderByDescending(match => match.MatchScore)
             .ToList();

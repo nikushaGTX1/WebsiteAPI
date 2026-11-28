@@ -41,6 +41,12 @@ public class HomeMatchProfileRequest
     public List<string> ChildrenAgeGroups { get; set; } = [];
 
     public int? Bedrooms { get; set; }
+
+    /// <summary>Several bedroom counts may be chosen; the smallest and largest bound the filter.</summary>
+    public List<int> BedroomChoices { get; set; } = [];
+
+    /// <summary>The client's ranked priorities (codes from VelvenMatchPriorities.Allowed).</summary>
+    public List<string> TopPriorities { get; set; } = [];
     public string? AdditionalRoom { get; set; }
 
     public string? RentalDuration { get; set; }

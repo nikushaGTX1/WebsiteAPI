@@ -79,9 +79,6 @@ public sealed class ApartmentWalkingRouteService
     /// <summary>Walks longer than this also get a driving time (shown on out-of-town homes).</summary>
     private const int MaxWalkMinutes = 20;
 
-    /// <summary>Freedom Square, used for the "Close to the city centre" priority.</summary>
-    public const double CityCenterLatitude = 41.6934, CityCenterLongitude = 44.8015;
-
     private readonly AppDbContext _context;
     private readonly HttpClient _http;
     private readonly ILogger<ApartmentWalkingRouteService> _logger;
@@ -110,6 +107,11 @@ public sealed class ApartmentWalkingRouteService
         ("evChargerDistanceMinutes", "ev_charger", ["electric_vehicle_charging_station"]),
         ("petStoreDistanceMinutes", "pet_store", ["pet_store"]),
         ("veterinaryDistanceMinutes", "veterinary", ["veterinary_care"]),
+        ("busStopDistanceMinutes", "bus_stop", ["bus_stop"]),
+        // Places to go out: their mean walk is the listing's EntertainmentDistanceMinutes.
+        ("entertainment:bar", "entertainment", ["bar"]),
+        ("entertainment:night_club", "entertainment", ["night_club"]),
+        ("entertainment:movie_theater", "entertainment", ["movie_theater"]),
     ];
 
     /// <summary>The location a listing is measured from: its map pin, else its address.</summary>
@@ -160,6 +162,8 @@ public sealed class ApartmentWalkingRouteService
         apartment.EvChargerDistanceMinutes = null;
         apartment.PetStoreDistanceMinutes = null;
         apartment.VeterinaryDistanceMinutes = null;
+        apartment.BusStopDistanceMinutes = null;
+        apartment.EntertainmentDistanceMinutes = null;
         apartment.UniversityDistanceMinutes = null;
         apartment.NearbyPlaceNames = null;
         apartment.DestinationWalkingMinutes = null;
@@ -214,7 +218,6 @@ public sealed class ApartmentWalkingRouteService
         }
         foreach (var university in UniversityDestinations.All)
             destinations.Add(new Destination("university:" + university.Id, "university", university.Name, new Point(university.Latitude, university.Longitude)));
-        destinations.Add(new Destination("city_center", "city_center", "Freedom Square", new Point(CityCenterLatitude, CityCenterLongitude)));
 
         // 2. One matrix request for every walk.
         Dictionary<int, MatrixCell>? walks;
@@ -238,7 +241,7 @@ public sealed class ApartmentWalkingRouteService
         var house = Regex.IsMatch(apartment.Description ?? "", @"Type:\s*(Private house|Country house)", RegexOptions.IgnoreCase);
         var driveIndexes = destinations
             .Select((destination, index) => (destination, index))
-            .Where(item => item.destination.Category is not ("university" or "city_center"))
+            .Where(item => item.destination.Category is not ("university" or "entertainment" or "bus_stop"))
             .Where(item => house || !walks.TryGetValue(item.index, out var walk) || walk.Minutes is null || walk.Minutes > MaxWalkMinutes)
             .Select(item => item.index)
             .ToList();
@@ -331,9 +334,17 @@ public sealed class ApartmentWalkingRouteService
         apartment.EvChargerDistanceMinutes = Minutes("evChargerDistanceMinutes");
         apartment.PetStoreDistanceMinutes = Minutes("petStoreDistanceMinutes");
         apartment.VeterinaryDistanceMinutes = Minutes("veterinaryDistanceMinutes");
+        apartment.BusStopDistanceMinutes = Minutes("busStopDistanceMinutes");
+
+        // Places to go out: the arithmetic mean of the walks that exist (same rule as everyday services).
+        var outings = list
+            .Where(r => r.Category == "entertainment" && r.Status == WalkingRouteStatus.Completed && r.DurationMinutes is not null)
+            .Select(r => r.DurationMinutes!.Value)
+            .ToList();
+        apartment.EntertainmentDistanceMinutes = outings.Count == 0 ? null : (int)Math.Round(outings.Average());
 
         foreach (var row in list.Where(r => r.Status == WalkingRouteStatus.Completed && r.DurationMinutes is not null))
-            if (row.Category is "university" or "city_center") fixedMinutes[row.DestinationKey] = row.DurationMinutes!.Value;
+            if (row.Category == "university") fixedMinutes[row.DestinationKey] = row.DurationMinutes!.Value;
 
         // "Nearest university": the closest walk among the listed universities.
         var nearestUniversity = list

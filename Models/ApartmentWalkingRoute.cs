@@ -4,7 +4,7 @@ using System.ComponentModel.DataAnnotations;
 
 /// <summary>
 /// Walking route from a listing to one destination (nearest metro, supermarket, a listed
-/// university, the city centre...). Calculated with Google Routes only when the listing is
+/// university, the nearest bar...). Calculated with Google Routes only when the listing is
 /// created or its location changes; Velven Match only reads these rows.
 /// One row per (ApartmentId, DestinationKey); rows are deleted with the listing.
 /// </summary>
@@ -14,11 +14,11 @@ public class ApartmentWalkingRoute
 
     public int ApartmentId { get; set; }
 
-    /// <summary>Stable key: a minutes field ("metroDistanceMinutes"), "university:iliauni" or "city_center".</summary>
+    /// <summary>Stable key: a minutes field ("metroDistanceMinutes"), "university:iliauni" or "entertainment:bar".</summary>
     [MaxLength(80)]
     public string DestinationKey { get; set; } = string.Empty;
 
-    /// <summary>"metro", "supermarket", "university", "city_center"...</summary>
+    /// <summary>"metro", "supermarket", "university", "entertainment", "bus_stop"...</summary>
     [MaxLength(40)]
     public string Category { get; set; } = string.Empty;
 

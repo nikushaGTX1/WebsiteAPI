@@ -312,6 +312,9 @@ namespace Website_API.Migrations
                     b.Property<string>("BuildingNumber")
                         .HasColumnType("text");
 
+                    b.Property<int?>("BusStopDistanceMinutes")
+                        .HasColumnType("integer");
+
                     b.Property<int?>("CafeDistanceMinutes")
                         .HasColumnType("integer");
 
@@ -333,6 +336,9 @@ namespace Website_API.Migrations
                     b.Property<string>("District")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<int?>("EntertainmentDistanceMinutes")
+                        .HasColumnType("integer");
 
                     b.Property<int?>("EvChargerDistanceMinutes")
                         .HasColumnType("integer");

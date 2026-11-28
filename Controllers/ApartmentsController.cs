@@ -1437,6 +1437,8 @@ public class ApartmentsController : ControllerBase
             apartment.EvChargerDistanceMinutes,
             apartment.PetStoreDistanceMinutes,
             apartment.VeterinaryDistanceMinutes,
+            apartment.BusStopDistanceMinutes,
+            apartment.EntertainmentDistanceMinutes,
             apartment.NearbyPlaceNames,
             // Saved walks to listed universities and the centre (Velven Match, listing page).
             apartment.DestinationWalkingMinutes,

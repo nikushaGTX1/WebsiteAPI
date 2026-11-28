@@ -91,7 +91,7 @@ public class ClientRequirements : SavedSearchProfile
                 !Codes(p.PropertyConditions, ConditionCodes) ||
                 !Codes(p.BuildingTypes ?? [], "Any NewBuilding UnderConstruction OldBuilding") ||
                 !Codes(p.ChildrenAgeGroups, "Age0To3 Age4To6 Age7To12 Age13To17") ||
-                !Codes(p.TopPriorities, "SelectedLocationNearby OfficeNearby MetroNearby SchoolNearby KindergartenNearby GymNearby ParkNearby UniversityNearby SupermarketNearby PharmacyNearby PlaygroundNearby PlaygroundOrSportsFieldNearby ClinicNearby PublicTransportNearby EverydayServicesNearby CafesNearby CafesOrCoworkingNearby CafesAndRestaurantsNearby MeetingPlacesNearby StudySpacesNearby CityCenterNearby EntertainmentNearby Workspace Parking QuietStreet AwayFromNightlife BalconyOrTerrace MultipleBathrooms SecurityOrConcierge ModernMaintainedBuilding IsolatedBedrooms CompanyLeaseAvailable") ||
+                !VelvenMatchPriorities.AreAllowed(p.TopPriorities) ||
                 !Code(p.Gender, "Male Female") || !Code(p.HouseholdType, "JustMe Couple FamilyWithChildren Relatives Roommates CorporateHousing") ||
                 !Code(p.RentalDuration, "ThreeToFiveMonths SixMonths TwelveMonths MoreThanTwelveMonths Unknown") ||
                 !Code(p.MoveInTiming, "Immediately WithinOneWeek WithinOneMonth SpecificDate Flexible") ||

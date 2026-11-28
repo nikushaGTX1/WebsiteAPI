@@ -4,30 +4,66 @@ using Website_API.Models;
 namespace Website_API.Services;
 
 /// <summary>
-/// Rental budget tolerance shared by filtering and scoring. The website applies the same rule
-/// (mandatory-requirements.ts, maxRecommendedPriceUsd) for its badges.
-/// Up to $1,000/month nothing above the maximum is recommended; above $1,000, homes up to 25%
-/// over the maximum may be shown as over-budget options. Purchases never get a tolerance.
+/// Velven Match budget excess (same table as the website's budgetExcessLimitUsd): a home may
+/// cost up to this much above the client's maximum and still appear, ranked after homes inside
+/// the budget; anything dearer is not shown.
+///   maximum $2,000 or more: +$300 · $1,000-$1,999: +$200 · below $1,000: +$150
 /// </summary>
 public static class RentalBudgetPolicy
 {
-    /// <summary>
-    /// Dollars a rental may cost above the maximum, never more than $300 (same as the website's
-    /// rentToleranceUsd): max &lt;= $450: +100 · &lt;= $750: +150 · &lt;= $1,200: +200 · &lt;= $2,000: +250 · above: +300.
-    /// </summary>
     public static decimal Tolerance(decimal max) =>
-        max <= 450m ? 100m : max <= 750m ? 150m : max <= 1200m ? 200m : max <= 2000m ? 250m : 300m;
+        max >= 2000m ? 300m : max >= 1000m ? 200m : 150m;
 
+    /// <summary>The highest price shown for this maximum (a zero maximum means "no limit").</summary>
     public static decimal MaxRecommendedPrice(decimal budgetMax, string? propertyGoal)
     {
         var max = Math.Round(budgetMax, 2);
-        var rent = string.Equals(propertyGoal, "Rent", StringComparison.OrdinalIgnoreCase);
-        return !rent || max <= 0 ? max : max + Tolerance(max);
+        return max <= 0 ? max : max + Tolerance(max);
     }
 
     /// <summary>A zero maximum means "no limit".</summary>
     public static bool IsWithinCeiling(decimal price, decimal budgetMax, string? propertyGoal) =>
         budgetMax <= 0 || price <= 0 || price <= MaxRecommendedPrice(budgetMax, propertyGoal);
+}
+
+/// <summary>
+/// The priority codes a Velven Match profile may rank. Metro (now general scoring), clinics,
+/// the city centre, a client-selected point and company lease were removed; the café and
+/// playground variants were merged into CafesNearby and PlaygroundNearby.
+/// </summary>
+/// <summary>
+/// Strict bedroom filter (same as the website's bedroomsAllowed): never fewer than the smallest
+/// requested count, and at most 3 more than the largest (2 requested: 2-5 bedrooms shown).
+/// </summary>
+public static class BedroomRule
+{
+    public static bool Allows(int bedrooms, IReadOnlyCollection<int> wanted)
+    {
+        var counts = wanted.Where(count => count > 0).ToList();
+        if (counts.Count == 0) return true;
+        return bedrooms >= counts.Min() && bedrooms <= counts.Max() + 3;
+    }
+}
+
+public static class VelvenMatchPriorities
+{
+    public static readonly HashSet<string> Allowed = new(StringComparer.Ordinal)
+    {
+        "OfficeNearby", "SchoolNearby", "KindergartenNearby", "GymNearby", "ParkNearby", "UniversityNearby",
+        "SupermarketNearby", "PharmacyNearby", "EverydayServicesNearby", "PlaygroundNearby", "PublicTransportNearby",
+        "CafesNearby", "EntertainmentNearby", "Workspace", "Parking", "QuietStreet", "AwayFromNightlife",
+        "BalconyOrTerrace", "MultipleBathrooms", "SecurityOrConcierge", "ModernMaintainedBuilding", "IsolatedBedrooms",
+    };
+
+    /// <summary>True when every ranked priority is one the questionnaire still offers.</summary>
+    public static bool AreAllowed(IEnumerable<string>? priorities) =>
+        priorities is null || priorities.All(Allowed.Contains);
+
+    /// <summary>Reads "topPriorities" from a raw profile; absent means none.</summary>
+    public static bool AreAllowed(System.Text.Json.JsonElement profile) =>
+        !profile.TryGetProperty("topPriorities", out var list) ||
+        list.ValueKind != System.Text.Json.JsonValueKind.Array ||
+        list.EnumerateArray().All(item => item.ValueKind == System.Text.Json.JsonValueKind.String && Allowed.Contains(item.GetString()!));
 }
 
 /// <summary>

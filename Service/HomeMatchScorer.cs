@@ -14,8 +14,8 @@ public class HomeMatchScorer
             Apartment = apartment
         };
 
-        var budgetScore = ScoreBudget(apartment, profile, result);
-        var locationScore = ScoreLocation(apartment, profile, result);
+        // Price, neighbourhood and bedrooms are filters and sort keys in Velven Match (budget
+        // excess table, district order, strict bedroom range), never points.
         var householdScore = ScoreHousehold(apartment, profile, result);
         var lifestyleScore = ScoreLifestyle(apartment, profile, result);
         var transportScore = ScoreTransportation(apartment, profile, result);
@@ -27,15 +27,14 @@ public class HomeMatchScorer
         );
 
         var total =
-            budgetScore +
-            locationScore +
             householdScore +
             lifestyleScore +
             transportScore +
             preferenceScore +
             additionalScore;
 
-        result.MatchScore = Math.Clamp(total, 0, 100);
+        var available = result.ScoreBreakdown.Sum(item => item.PointsAvailable);
+        result.MatchScore = available <= 0 ? 0 : Math.Clamp((int)Math.Round(total * 100.0 / available), 0, 100);
         result.MatchLabel = GetMatchLabel(result.MatchScore);
         result.RecommendationCategory =
             GetRecommendationCategory(apartment, profile);
@@ -43,152 +42,13 @@ public class HomeMatchScorer
         return result;
     }
 
-    private static int ScoreBudget(
-        Apartment apartment,
-        HomeMatchProfileRequest profile,
-        HomeMatchResultDto result)
-    {
-        const int available = 20;
-        int earned;
-
-        if (apartment.Price >= profile.BudgetMin &&
-            apartment.Price <= profile.BudgetMax)
-        {
-            earned = available;
-
-            AddReason(
-                result,
-                "Budget match",
-                "The apartment is within your preferred budget.",
-                earned,
-                available
-            );
-        }
-        else if (apartment.Price < profile.BudgetMin)
-        {
-            earned = 18;
-
-            AddReason(
-                result,
-                "Below budget",
-                "The apartment costs less than your preferred maximum.",
-                earned,
-                available
-            );
-        }
-        else
-        {
-            // Rentals over $1,000 may be up to 25% above the maximum (RentalBudgetPolicy);
-            // they score lower than homes inside the budget. Anything else over is a high trade-off.
-            var difference = apartment.Price - profile.BudgetMax;
-            var withinTolerance = apartment.Price <=
-                RentalBudgetPolicy.MaxRecommendedPrice(profile.BudgetMax, profile.PropertyGoal);
-
-            earned = withinTolerance ? 10 : 0;
-
-            AddTradeOff(
-                result,
-                "Above budget",
-                $"The apartment is ${difference:N0}{(string.Equals(profile.PropertyGoal, "Rent", StringComparison.OrdinalIgnoreCase) ? " per month" : "")} above your maximum budget.",
-                earned == 0 ? "High" : "Medium",
-                available - earned
-            );
-        }
-
-        AddBreakdown(result, "Budget", earned, available);
-        return earned;
-    }
-
-    private static int ScoreLocation(
-        Apartment apartment,
-        HomeMatchProfileRequest profile,
-        HomeMatchResultDto result)
-    {
-        const int available = 15;
-
-        if (profile.LocationFlexible)
-        {
-            AddReason(
-                result,
-                "Flexible location",
-                "You indicated that you are flexible about location.",
-                available,
-                available
-            );
-
-            AddBreakdown(result, "Location", available, available);
-            return available;
-        }
-
-        var districtMatches = profile.Districts.Any(district =>
-            string.Equals(
-                district,
-                apartment.District,
-                StringComparison.OrdinalIgnoreCase
-            )
-        );
-
-        var earned = districtMatches ? available : 2;
-
-        if (districtMatches)
-        {
-            AddReason(
-                result,
-                "Preferred district",
-                $"{apartment.District} is one of your selected districts.",
-                earned,
-                available
-            );
-        }
-        else
-        {
-            AddTradeOff(
-                result,
-                "Location",
-                $"{apartment.District} is outside your selected districts.",
-                "High",
-                available - earned
-            );
-        }
-
-        AddBreakdown(result, "Location", earned, available);
-        return earned;
-    }
-
     private static int ScoreHousehold(
         Apartment apartment,
         HomeMatchProfileRequest profile,
         HomeMatchResultDto result)
     {
-        const int available = 15;
+        const int available = 5;
         var earned = 0;
-
-        if (!profile.Bedrooms.HasValue)
-        {
-            earned += 8;
-        }
-        else if (apartment.Bedrooms >= profile.Bedrooms.Value)
-        {
-            earned += 10;
-
-            AddReason(
-                result,
-                "Bedroom fit",
-                $"The apartment has {apartment.Bedrooms} bedrooms.",
-                10,
-                10
-            );
-        }
-        else
-        {
-            AddTradeOff(
-                result,
-                "Bedroom count",
-                $"You requested {profile.Bedrooms.Value} bedrooms, but this apartment has {apartment.Bedrooms}.",
-                "High",
-                10
-            );
-        }
 
         if (profile.Children > 0)
         {
@@ -227,7 +87,7 @@ public class HomeMatchScorer
 
         earned = Math.Min(earned, available);
 
-        AddBreakdown(result, "Household and bedroom fit", earned, available);
+        AddBreakdown(result, "Household", earned, available);
         return earned;
     }
 
@@ -641,13 +501,9 @@ public class HomeMatchScorer
             return 6;
         }
 
+        // Near my office: only through the "Near my office" priority (website ranking), never here.
         if (string.Equals(profile.BusinessMode, "NearOffice", StringComparison.OrdinalIgnoreCase))
-        {
-            // The office is the client's own point: no walking route to it is saved, and Velven
-            // Match does not call Google or estimate a straight line. Shown as not available.
-            AddTradeOff(result, "Office distance", "Walking time to your office is not available.", "Low", 0);
             return 0;
-        }
 
         return IsWithin(apartment.MetroDistanceMinutes, 10) || ListingParking.Has(apartment) ? 5 : 0;
     }

@@ -7,14 +7,14 @@ namespace Website_API.Tests;
 public sealed class HomeMatchRulesTests
 {
     [Theory]
-    [InlineData(400, "Rent", 500)]
-    [InlineData(600, "Rent", 750)]
+    // Budget excess table: $2,000+ -> +$300, $1,000-$1,999 -> +$200, below $1,000 -> +$150.
+    [InlineData(900, "Rent", 1050)]
+    [InlineData(999, "Rent", 1149)]
     [InlineData(1000, "Rent", 1200)]
-    [InlineData(1400, "Rent", 1650)]
-    [InlineData(2450, "Rent", 2750)]
-    [InlineData(3000, "Rent", 3300)]
-    [InlineData(3000, "Buy", 3000)]
-    public void RentalToleranceIsFixedDollarsAtMostThreeHundred(decimal max, string goal, decimal expected)
+    [InlineData(1999, "Rent", 2199)]
+    [InlineData(2000, "Rent", 2300)]
+    [InlineData(3000, "Buy", 3300)]
+    public void BudgetExcessLimitFollowsTheTable(decimal max, string goal, decimal expected)
     {
         Assert.Equal(expected, RentalBudgetPolicy.MaxRecommendedPrice(max, goal));
     }

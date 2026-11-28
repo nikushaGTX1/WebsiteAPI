@@ -161,14 +161,18 @@ public class HomeMatchRequirementsTests
     [Fact]
     public void BedroomChoices()
     {
+        // Strict: the requested count up to 3 more, never fewer (2 requested: 2-5).
         var single = Profile(p => { p.Bedrooms = 2; p.BedroomChoices = [2]; });
-        Assert.Equal(RequirementStatus.Exact, Evaluate(Listing(a => a.Bedrooms = 3), single));
+        foreach (var bedrooms in new[] { 2, 3, 4, 5 })
+            Assert.Equal(RequirementStatus.Exact, Evaluate(Listing(a => a.Bedrooms = bedrooms), single));
         Assert.Equal(RequirementStatus.Alternative, Evaluate(Listing(a => a.Bedrooms = 1), single));
+        Assert.Equal(RequirementStatus.Alternative, Evaluate(Listing(a => a.Bedrooms = 6), single));
 
+        // Several counts: from the smallest up to the largest + 3.
         var several = Profile(p => { p.Bedrooms = 1; p.BedroomChoices = [1, 2, 4]; });
-        foreach (var bedrooms in new[] { 1, 2, 5 })
+        foreach (var bedrooms in new[] { 1, 3, 7 })
             Assert.Equal(RequirementStatus.Exact, Evaluate(Listing(a => a.Bedrooms = bedrooms), several));
-        Assert.Equal(RequirementStatus.Alternative, Evaluate(Listing(a => a.Bedrooms = 3), several));
+        Assert.Equal(RequirementStatus.Alternative, Evaluate(Listing(a => a.Bedrooms = 8), several));
 
         // Older saved profiles only had `bedrooms`.
         Assert.Equal(RequirementStatus.Alternative, Evaluate(Listing(a => a.Bedrooms = 1), Profile(p => p.Bedrooms = 2)));

@@ -436,6 +436,7 @@ public class ClientController : ControllerBase
             : null;
         if (goal is not ("Rent" or "Buy")) return (null, "Choose whether you want to rent or buy.");
         if (!SavedSearchProfile.IsValid(json)) return (null, "The search preferences are invalid.");
+        if (!VelvenMatchPriorities.AreAllowed(profile)) return (null, "One of the chosen priorities is no longer offered.");
         return (json, null);
     }
 

@@ -360,13 +360,7 @@ public static class HomeMatchRequirements
 
     private static Check CheckBedrooms(Apartment apartment, SavedSearchProfile profile)
     {
-        var wanted = SelectedBedrooms(profile);
-        if (wanted.Count == 0) return Check.Pass;
-        // The API always sends a number here (0 when not given), so the website never
-        // reaches its "unknown" branch either.
-        var count = apartment.Bedrooms;
-        if (wanted.Count == 1) return wanted[0] <= 0 || count >= wanted[0] ? Check.Pass : Check.Fail;
-        return wanted.Any(choice => choice >= 4 ? count >= 4 : count == choice) ? Check.Pass : Check.Fail;
+        return BedroomRule.Allows(apartment.Bedrooms, SelectedBedrooms(profile)) ? Check.Pass : Check.Fail;
     }
 
     // ---------- Lease and availability ----------

@@ -82,14 +82,19 @@ public class WalkingRouteTests
             new() { DestinationKey = "gymDistanceMinutes", Category = "gym", Status = WalkingRouteStatus.NotFound },
             new() { DestinationKey = "university:iliauni", Category = "university", DestinationName = "Ilia State University", DurationSeconds = 240, DurationMinutes = 4, Status = WalkingRouteStatus.Completed },
             new() { DestinationKey = "university:gtu", Category = "university", DestinationName = "Georgian Technical University", DurationSeconds = 2400, DurationMinutes = 40, Status = WalkingRouteStatus.Completed },
-            new() { DestinationKey = "city_center", Category = "city_center", DurationSeconds = 1800, DurationMinutes = 30, Status = WalkingRouteStatus.Completed },
+            new() { DestinationKey = "busStopDistanceMinutes", Category = "bus_stop", DurationSeconds = 120, DurationMinutes = 2, Status = WalkingRouteStatus.Completed },
+            new() { DestinationKey = "entertainment:bar", Category = "entertainment", DurationSeconds = 360, DurationMinutes = 6, Status = WalkingRouteStatus.Completed },
+            new() { DestinationKey = "entertainment:night_club", Category = "entertainment", DurationSeconds = 840, DurationMinutes = 14, Status = WalkingRouteStatus.Completed },
+            new() { DestinationKey = "entertainment:movie_theater", Category = "entertainment", Status = WalkingRouteStatus.NotFound },
         ]);
         Assert.Equal(7, apartment.MetroDistanceMinutes);
         Assert.Null(apartment.ParkDistanceMinutes); // Google found no walk: not invented
         Assert.Null(apartment.GymDistanceMinutes);
         Assert.Equal(4, apartment.UniversityDistanceMinutes); // nearest listed university
         Assert.Contains("\"universityDistanceMinutes\":\"Ilia State University\"", apartment.NearbyPlaceNames);
-        Assert.Equal("{\"city_center\":30,\"university:gtu\":40,\"university:iliauni\":4}", apartment.DestinationWalkingMinutes);
+        Assert.Equal(2, apartment.BusStopDistanceMinutes);
+        Assert.Equal(10, apartment.EntertainmentDistanceMinutes); // mean of the walks found: (6 + 14) / 2
+        Assert.Equal("{\"university:gtu\":40,\"university:iliauni\":4}", apartment.DestinationWalkingMinutes);
     }
 
     [Fact]
