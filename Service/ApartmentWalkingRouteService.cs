@@ -226,11 +226,35 @@ public sealed class ApartmentWalkingRouteService
         var now = DateTime.UtcNow;
         var failures = new List<string>();
 
+        // What is already saved for this location is reused, so a retry only asks Google for what is
+        // missing or failed: a place found earlier is not searched again, a walk measured earlier is
+        // not measured again, and "nothing nearby" is a real answer. (Before, one failed search made
+        // the next run repeat all ~17 searches and the whole matrix.) A listing that moves has its
+        // rows deleted first (ApartmentsController), so this never reuses another location's walks.
+        var existing = await _context.ApartmentWalkingRoutes.Where(r => r.ApartmentId == apartment.Id).ToListAsync(cancellationToken);
+        var byKey = existing.ToDictionary(r => r.DestinationKey, StringComparer.Ordinal);
+        var settledKeys = new HashSet<string>(StringComparer.Ordinal); // walk known (or none possible)
+        var reusedNotFound = new HashSet<string>(StringComparer.Ordinal);
+
         // 1. Destinations: the nearest place of each category, every listed university, the centre.
         var destinations = new List<Destination>();
         var notFound = new List<(string Key, string Category)>();
         foreach (var (key, category, types) in Categories)
         {
+            if (byKey.TryGetValue(key, out var saved))
+            {
+                if (saved.Status == WalkingRouteStatus.NotFound)
+                {
+                    reusedNotFound.Add(key);
+                    continue;
+                }
+                if (PlaceKnown(saved))
+                {
+                    destinations.Add(new Destination(key, category, saved.DestinationName, new Point(saved.DestinationLatitude!.Value, saved.DestinationLongitude!.Value)));
+                    if (WalkSettled(saved)) settledKeys.Add(key);
+                    continue;
+                }
+            }
             try
             {
                 var place = await FindNearestAsync(origin, types, category, cancellationToken);
@@ -244,33 +268,39 @@ public sealed class ApartmentWalkingRouteService
             }
         }
         foreach (var university in UniversityDestinations.All)
-            destinations.Add(new Destination("university:" + university.Id, "university", university.Name, new Point(university.Latitude, university.Longitude)));
-
-        // 2. One matrix request for every walk.
-        Dictionary<int, MatrixCell>? walks;
-        try
         {
-            walks = await RouteMatrixAsync(origin, destinations.Select(d => d.Location).ToList(), "WALK", cancellationToken);
-        }
-        catch (Exception exception) when (exception is HttpRequestException or JsonException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
-        {
-            walks = null;
-            failures.Add("routes: " + exception.Message);
-        }
-        if (walks is null)
-        {
-            // Nothing is invented: the listing stays without walking times until a retry works.
-            await FinishAsync(apartment, WalkingRouteStatus.Failed, Trim(string.Join("; ", failures.DefaultIfEmpty("Google Routes returned no result."))), cancellationToken);
-            return;
+            var key = "university:" + university.Id;
+            destinations.Add(new Destination(key, "university", university.Name, new Point(university.Latitude, university.Longitude)));
+            if (byKey.TryGetValue(key, out var saved) && WalkSettled(saved)) settledKeys.Add(key);
         }
 
-        // 3. Driving times for long walks to nearby-place categories (houses: every category).
-        var house = Regex.IsMatch(apartment.Description ?? "", @"Type:\s*(Private house|Country house)", RegexOptions.IgnoreCase);
-        var driveIndexes = destinations
-            .Select((destination, index) => (destination, index))
-            .Where(item => item.destination.Category is not ("university" or "entertainment" or "bus_stop" or "playground" or "restaurant"))
-            .Where(item => house || !walks.TryGetValue(item.index, out var walk) || walk.Minutes is null || walk.Minutes > MaxWalkMinutes)
+        // 2. One matrix request for the walks not measured yet.
+        var toWalk = destinations.Select((destination, index) => (destination, index))
+            .Where(item => !settledKeys.Contains(item.destination.Key))
             .Select(item => item.index)
+            .ToList();
+        var walks = new Dictionary<int, MatrixCell>(); // keyed by index in destinations
+        var walksFailed = false;
+        if (toWalk.Count > 0)
+        {
+            try
+            {
+                var cells = await RouteMatrixAsync(origin, toWalk.Select(i => destinations[i].Location).ToList(), "WALK", cancellationToken);
+                if (cells is null) throw new HttpRequestException("Google Routes returned no result.");
+                foreach (var (position, cell) in cells) walks[toWalk[position]] = cell;
+            }
+            catch (Exception exception) when (exception is HttpRequestException or JsonException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+            {
+                walksFailed = true;
+                failures.Add("routes: " + exception.Message);
+            }
+        }
+
+        // 3. Driving times for long new walks to nearby-place categories (houses: every category).
+        var house = Regex.IsMatch(apartment.Description ?? "", @"Type:\s*(Private house|Country house)", RegexOptions.IgnoreCase);
+        var driveIndexes = walksFailed ? [] : toWalk
+            .Where(index => destinations[index].Category is not ("university" or "entertainment" or "bus_stop" or "playground" or "restaurant"))
+            .Where(index => house || !walks.TryGetValue(index, out var walk) || walk.Minutes is null || walk.Minutes > MaxWalkMinutes)
             .ToList();
         var drives = new Dictionary<int, int>();
         if (driveIndexes.Count > 0)
@@ -288,10 +318,8 @@ public sealed class ApartmentWalkingRouteService
             }
         }
 
-        // 4. Save: one row per destination, updated in place.
-        var existing = await _context.ApartmentWalkingRoutes.Where(r => r.ApartmentId == apartment.Id).ToListAsync(cancellationToken);
-        var byKey = existing.ToDictionary(r => r.DestinationKey, StringComparer.Ordinal);
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        // 4. Save: one row per destination, updated in place. Reused rows stay as they are.
+        var seen = new HashSet<string>(settledKeys.Concat(reusedNotFound), StringComparer.Ordinal);
         ApartmentWalkingRoute Row(string key, string category)
         {
             seen.Add(key);
@@ -306,10 +334,11 @@ public sealed class ApartmentWalkingRouteService
             return row;
         }
 
-        for (var index = 0; index < destinations.Count; index++)
+        foreach (var index in toWalk)
         {
             var destination = destinations[index];
             var row = Row(destination.Key, destination.Category);
+            // The place is kept even when its walk failed, so the retry does not search for it again.
             row.DestinationName = Trim(destination.Name, 200);
             row.DestinationLatitude = destination.Location.Latitude;
             row.DestinationLongitude = destination.Location.Longitude;
@@ -318,7 +347,8 @@ public sealed class ApartmentWalkingRouteService
             row.DurationMinutes = walk?.Minutes;
             row.DistanceMeters = walk?.Meters;
             row.DrivingMinutes = drives.TryGetValue(index, out var drive) ? drive : null;
-            row.Status = walk?.Minutes is not null ? WalkingRouteStatus.Completed : WalkingRouteStatus.NoRoute;
+            row.Status = walksFailed ? WalkingRouteStatus.Failed
+                : walk?.Minutes is not null ? WalkingRouteStatus.Completed : WalkingRouteStatus.NoRoute;
         }
         foreach (var (key, category) in notFound)
         {
@@ -332,7 +362,10 @@ public sealed class ApartmentWalkingRouteService
         _context.ApartmentWalkingRoutes.RemoveRange(existing.Where(r => !seen.Contains(r.DestinationKey)));
 
         ApplyToListing(apartment, byKey.Values.Where(r => seen.Contains(r.DestinationKey)));
-        await FinishAsync(apartment, failures.Count == 0 ? WalkingRouteStatus.Completed : WalkingRouteStatus.Partial,
+        var status = failures.Count == 0 ? WalkingRouteStatus.Completed
+            : walksFailed && settledKeys.Count == 0 ? WalkingRouteStatus.Failed
+            : WalkingRouteStatus.Partial;
+        await FinishAsync(apartment, status,
             failures.Count == 0 ? null : Trim(string.Join("; ", failures)), cancellationToken);
     }
 
@@ -593,6 +626,12 @@ public sealed class ApartmentWalkingRouteService
 
     private readonly record struct Point(double Latitude, double Longitude);
     private sealed record Destination(string Key, string Category, string? Name, Point Location);
+
+    /// <summary>The saved row knows where the place is (it was found earlier).</summary>
+    private static bool PlaceKnown(ApartmentWalkingRoute row) => row.DestinationLatitude is not null && row.DestinationLongitude is not null;
+
+    /// <summary>The walk to this place is known: measured, or Google said there is no walking route.</summary>
+    private static bool WalkSettled(ApartmentWalkingRoute row) => row.Status is WalkingRouteStatus.Completed or WalkingRouteStatus.NoRoute;
     private sealed record MatrixCell(int? Seconds, int? Minutes, int? Meters);
 
     private sealed class PlacesResponse

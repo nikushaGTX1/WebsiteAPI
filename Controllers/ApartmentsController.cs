@@ -849,6 +849,12 @@ public class ApartmentsController : ControllerBase
             }
             else apartment.LastConfirmedAt = DateTime.UtcNow;
 
+            // Moved: the saved walks belong to the old place. Without them the recalculation
+            // measures everything from the new place (it reuses whatever rows it finds).
+            if (walkingLocationChanged)
+                _context.ApartmentWalkingRoutes.RemoveRange(
+                    await _context.ApartmentWalkingRoutes.Where(route => route.ApartmentId == apartment.Id).ToListAsync(cancellationToken));
+
             await _context.SaveChangesAsync(cancellationToken);
             if (walkingLocationChanged) _walkingRoutes.Enqueue(apartment.Id);
             await InvalidateApartmentCacheAsync(cancellationToken);

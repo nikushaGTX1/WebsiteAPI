@@ -159,6 +159,92 @@ public class WalkingRouteTests
         Assert.Single(calls); // next start: only the address Google could not place is tried again
     }
 
+    /// <summary>Fake Google: Places finds one place per search, Routes walks 5 minutes to each destination.</summary>
+    private sealed class FakeGoogle
+    {
+        public List<string> PlacesTypes { get; } = [];
+        public List<int> MatrixSizes { get; } = [];
+        public HashSet<string> FailingTypes { get; } = [];
+        public bool FailMatrix { get; set; }
+
+        public HttpClient Client() => new(new StubHandler(async (request, _) =>
+        {
+            var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync();
+            using var json = System.Text.Json.JsonDocument.Parse(body);
+            if (request.RequestUri!.Host.StartsWith("places"))
+            {
+                var type = json.RootElement.GetProperty("includedPrimaryTypes")[0].GetString()!;
+                PlacesTypes.Add(type);
+                if (FailingTypes.Contains(type)) return new HttpResponseMessage(System.Net.HttpStatusCode.BadRequest) { Content = new StringContent("{}") };
+                return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"places\":[{\"displayName\":{\"text\":\"Place " + type + "\"},\"location\":{\"latitude\":41.713,\"longitude\":44.75},\"rating\":4.9,\"userRatingCount\":500}]}"),
+                };
+            }
+            var count = json.RootElement.GetProperty("destinations").GetArrayLength();
+            MatrixSizes.Add(count);
+            if (FailMatrix) return new HttpResponseMessage(System.Net.HttpStatusCode.BadRequest) { Content = new StringContent("{}") };
+            var cells = string.Join(",", Enumerable.Range(0, count).Select(i =>
+                "{\"originIndex\":0,\"destinationIndex\":" + i + ",\"condition\":\"ROUTE_EXISTS\",\"distanceMeters\":400,\"duration\":\"300s\"}"));
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent("[" + cells + "]") };
+        }));
+    }
+
+    private static (AppDbContext Db, Func<FakeGoogle, ApartmentWalkingRouteService> Service) WalkSetup()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
+        var db = new AppDbContext(options);
+        db.Apartments.Add(new Apartment { Id = 9, Title = "Vake flat", Address = "Chavchavadze 1", City = "Tbilisi", PropertyLatitude = 41.712, PropertyLongitude = 44.749 });
+        db.SaveChanges();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["GoogleMaps:ApiKey"] = "test" }).Build();
+        return (db, google => new ApartmentWalkingRouteService(db, google.Client(), config, NullLogger<ApartmentWalkingRouteService>.Instance));
+    }
+
+    [Fact]
+    public async Task ARetryOnlyAsksGoogleForWhatFailed()
+    {
+        var (db, service) = WalkSetup();
+        await using var _ = db;
+        var first = new FakeGoogle();
+        first.FailingTypes.Add("supermarket");
+        await service(first).CalculateAsync(9, CancellationToken.None);
+        Assert.Equal(17, first.PlacesTypes.Count); // every category searched once
+        Assert.Equal(WalkingRouteStatus.Partial, (await db.Apartments.FindAsync(9))!.WalkingRoutesStatus);
+        Assert.Equal(5, (await db.Apartments.FindAsync(9))!.MetroDistanceMinutes);
+
+        var retry = new FakeGoogle();
+        await service(retry).CalculateAsync(9, CancellationToken.None);
+        Assert.Equal(["supermarket"], retry.PlacesTypes); // only the failed search
+        Assert.Equal([1], retry.MatrixSizes); // only the one new walk
+        var apartment = (await db.Apartments.FindAsync(9))!;
+        Assert.Equal(WalkingRouteStatus.Completed, apartment.WalkingRoutesStatus);
+        Assert.Equal(5, apartment.GroceryDistanceMinutes);
+        Assert.Equal(5, apartment.MetroDistanceMinutes); // kept from the first run
+
+        // Complete: another run asks Google nothing at all.
+        var again = new FakeGoogle();
+        await service(again).CalculateAsync(9, CancellationToken.None);
+        Assert.Empty(again.PlacesTypes);
+        Assert.Empty(again.MatrixSizes);
+    }
+
+    [Fact]
+    public async Task AFailedMatrixKeepsThePlacesSoTheRetryOnlyWalks()
+    {
+        var (db, service) = WalkSetup();
+        await using var _ = db;
+        var first = new FakeGoogle { FailMatrix = true };
+        await service(first).CalculateAsync(9, CancellationToken.None);
+        Assert.Equal(17, first.PlacesTypes.Count);
+        Assert.Equal(WalkingRouteStatus.Failed, (await db.Apartments.FindAsync(9))!.WalkingRoutesStatus);
+
+        var retry = new FakeGoogle();
+        await service(retry).CalculateAsync(9, CancellationToken.None);
+        Assert.Empty(retry.PlacesTypes); // the places found the first time are reused
+        Assert.Single(retry.MatrixSizes);
+        Assert.Equal(WalkingRouteStatus.Completed, (await db.Apartments.FindAsync(9))!.WalkingRoutesStatus);
+    }
+
     [Fact]
     public void EveryUniversityOnTheWebsiteListHasACampusPoint()
     {
