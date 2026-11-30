@@ -127,7 +127,9 @@ public class WalkingRouteTests
             new Apartment { Id = 1, Title = "Measured", Address = "Chitadze 9", District = "Mtatsminda", City = "Tbilisi", WalkingRoutesStatus = WalkingRouteStatus.Completed, MetroDistanceMinutes = 6 },
             new Apartment { Id = 2, Title = "Never measured", Address = "Pekini 10", District = "Vake", City = "Tbilisi" },
             new Apartment { Id = 3, Title = "Has pin", Address = "Vazha 1", City = "Tbilisi", PropertyLatitude = 41.70, PropertyLongitude = 44.75 },
-            new Apartment { Id = 4, Title = "Outside Tbilisi answer", Address = "Nowhere 1", City = "Tbilisi" });
+            new Apartment { Id = 4, Title = "Outside Tbilisi answer", Address = "Nowhere 1", City = "Tbilisi" },
+            new Apartment { Id = 5, Title = "Hidden import", Address = "Imported 1", City = "Tbilisi", Description = "Nice flat. Source: https://www.myhome.ge/pr/1" },
+            new Apartment { Id = 6, Title = "Pending", Address = "Pending 1", City = "Tbilisi", IsApproved = false });
         await db.SaveChangesAsync();
 
         var calls = new List<string>();

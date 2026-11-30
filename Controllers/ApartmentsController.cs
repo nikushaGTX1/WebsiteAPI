@@ -907,10 +907,11 @@ public class ApartmentsController : ControllerBase
     [HttpPost("walking-routes/recalculate-missing")]
     public async Task<IActionResult> RecalculateMissingWalkingRoutes(CancellationToken cancellationToken)
     {
-        // Live listings only: unpublished rows are measured when they are approved or moved.
-        // (Without this filter one click queued every row in the table, 727 listings.)
-        var ids = await _context.Apartments
-            .Where(item => item.IsApproved && item.WalkingRoutesStatus != WalkingRouteStatus.Completed)
+        // Listings on the website only (ApartmentCatalogue.Published): not pending ones, and not the
+        // hidden copies imported from myhome.ge / ss.ge. Without this filter one click queued every
+        // row in the table, 727 listings.
+        var ids = await ApartmentCatalogue.Published(_context.Apartments)
+            .Where(item => item.WalkingRoutesStatus != WalkingRouteStatus.Completed)
             .OrderBy(item => item.Id)
             .Select(item => item.Id)
             .ToListAsync(cancellationToken);

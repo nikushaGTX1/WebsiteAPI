@@ -417,8 +417,12 @@ public sealed class ApartmentWalkingRouteService
     {
         var toMeasure = new List<int>();
         if (string.IsNullOrWhiteSpace(_apiKey)) return toMeasure;
+        // Listings on the website (as ApartmentCatalogue.Published): approved, and not the hidden
+        // copies imported from myhome.ge / ss.ge (written with Contains so it also runs in tests).
         var pinless = await _context.Apartments
             .Where(item => item.IsApproved &&
+                           (item.Description == null || (!item.Description.Contains("Source: https://www.myhome.ge/") &&
+                                                         !item.Description.Contains("Source: https://home.ss.ge/"))) &&
                            (item.PropertyLatitude == null || item.PropertyLongitude == null) &&
                            (item.Latitude == null || item.Longitude == null))
             .OrderBy(item => item.Id)
@@ -463,7 +467,13 @@ public sealed class ApartmentWalkingRouteService
         using var response = await _http.GetAsync(url, cancellationToken);
         if (!response.IsSuccessStatusCode) return null;
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
-        if (document.RootElement.GetProperty("status").GetString() != "OK") return null;
+        var status = document.RootElement.GetProperty("status").GetString();
+        if (status != "OK")
+        {
+            var reason = document.RootElement.TryGetProperty("error_message", out var message) ? message.GetString() : null;
+            _logger.LogWarning("Geocoding apartment {ApartmentId} returned {Status} {Reason} for {Address}.", apartment.Id, status, reason, address);
+            return null;
+        }
         var location = document.RootElement.GetProperty("results")[0].GetProperty("geometry").GetProperty("location");
         var lat = location.GetProperty("lat").GetDouble();
         var lng = location.GetProperty("lng").GetDouble();
