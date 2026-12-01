@@ -246,6 +246,68 @@ public class WalkingRouteTests
     }
 
     [Fact]
+    public async Task TheDailyQuotaStopsAllRequestsUntilItResets()
+    {
+        var (db, service) = WalkSetup();
+        await using var _ = db;
+        // First search answers "daily quota exceeded"; nothing else may be sent afterwards.
+        var calls = 0;
+        var http = new HttpClient(new StubHandler((request, _) =>
+        {
+            calls++;
+            return Task.FromResult(new HttpResponseMessage((System.Net.HttpStatusCode)429)
+            {
+                Content = new StringContent("{\"error\":{\"status\":\"RESOURCE_EXHAUSTED\",\"message\":\"Quota exceeded for quota metric 'SearchNearby requests' and limit 'SearchNearby requests per day'\"}}"),
+            });
+        }));
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["GoogleMaps:ApiKey"] = "test" }).Build();
+        try
+        {
+            await new ApartmentWalkingRouteService(db, http, config, NullLogger<ApartmentWalkingRouteService>.Instance).CalculateAsync(9, CancellationToken.None);
+            Assert.Equal(1, calls); // no retries, no other categories, no matrix
+            Assert.True(ApartmentWalkingRouteService.QuotaPausedUntil > DateTime.UtcNow);
+            Assert.NotEqual(WalkingRouteStatus.Completed, (await db.Apartments.FindAsync(9))!.WalkingRoutesStatus);
+        }
+        finally
+        {
+            ApartmentWalkingRouteService.QuotaPausedUntil = DateTime.MinValue;
+        }
+    }
+
+    [Fact]
+    public void AListingWaitingInTheQueueIsNotQueuedTwice()
+    {
+        var queue = new WalkingRouteQueue();
+        queue.Enqueue(5);
+        queue.Enqueue(5);
+        queue.Enqueue(6);
+        Assert.True(queue.Reader.TryRead(out var first));
+        queue.Taken(first);
+        Assert.True(queue.Reader.TryRead(out var second));
+        Assert.False(queue.Reader.TryRead(out _)); // the second 5 was never added
+        Assert.Equal([5, 6], new[] { first, second });
+        queue.Enqueue(5); // measured already: may be queued again
+        Assert.True(queue.Reader.TryRead(out _));
+    }
+
+    [Fact]
+    public async Task OnlyUniversitiesWithinFourKilometresAreWalked()
+    {
+        var (db, service) = WalkSetup();
+        await using var _ = db;
+        var google = new FakeGoogle();
+        await service(google).CalculateAsync(9, CancellationToken.None);
+        var near = UniversityDestinations.All.Count(u =>
+        {
+            static double Rad(double d) => d * Math.PI / 180;
+            var h = Math.Pow(Math.Sin(Rad(u.Latitude - 41.712) / 2), 2) + Math.Cos(Rad(41.712)) * Math.Cos(Rad(u.Latitude)) * Math.Pow(Math.Sin(Rad(u.Longitude - 44.749) / 2), 2);
+            return 2 * 6371 * Math.Asin(Math.Sqrt(h)) <= ApartmentWalkingRouteService.MaxUniversityKm;
+        });
+        Assert.InRange(near, 1, 29);
+        Assert.Equal(17 + near, google.MatrixSizes[0]); // 17 nearby places + the close universities only
+    }
+
+    [Fact]
     public void EveryUniversityOnTheWebsiteListHasACampusPoint()
     {
         Assert.Equal(30, UniversityDestinations.All.Length);

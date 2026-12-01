@@ -1240,8 +1240,8 @@ public class ApartmentsController : ControllerBase
         _matchQueue.Enqueue(apartment.Id);
         // Hidden listings are skipped by the bulk refresh; one that was never fully measured is
         // measured now that it is live.
-        if (apartment.WalkingRoutesStatus != WalkingRouteStatus.Completed &&
-            apartment.WalkingRoutesStatus != WalkingRouteStatus.Pending)
+        // (The queue ignores a listing that is already waiting.)
+        if (apartment.WalkingRoutesStatus != WalkingRouteStatus.Completed)
             _walkingRoutes.Enqueue(apartment.Id);
 
         return Ok(new

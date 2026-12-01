@@ -18,8 +18,23 @@ namespace Website_API.Services;
 public sealed class WalkingRouteQueue
 {
     private readonly Channel<int> _channel = Channel.CreateUnbounded<int>(new UnboundedChannelOptions { SingleReader = true });
+    private readonly HashSet<int> _waiting = [];
 
-    public void Enqueue(int apartmentId) => _channel.Writer.TryWrite(apartmentId);
+    /// <summary>Adds a listing unless it is already waiting (a second click never measures it twice).</summary>
+    public void Enqueue(int apartmentId)
+    {
+        lock (_waiting)
+        {
+            if (!_waiting.Add(apartmentId)) return;
+        }
+        _channel.Writer.TryWrite(apartmentId);
+    }
+
+    /// <summary>The worker took the listing: it may be queued again from now on.</summary>
+    public void Taken(int apartmentId)
+    {
+        lock (_waiting) _waiting.Remove(apartmentId);
+    }
 
     public ChannelReader<int> Reader => _channel.Reader;
 }
@@ -60,8 +75,14 @@ public sealed class WalkingRouteWorker : BackgroundService
             _logger.LogError(exception, "Pin backfill failed.");
         }
 
+        _ = DailyRetryLoopAsync(stoppingToken);
+
         await foreach (var apartmentId in _queue.Reader.ReadAllAsync(stoppingToken))
         {
+            _queue.Taken(apartmentId);
+            // Google's daily quota is used up: the listing stays as it is ("Pending" / "Partial") and
+            // the daily retry measures it after the quota resets. No request is sent meanwhile.
+            if (DateTime.UtcNow < ApartmentWalkingRouteService.QuotaPausedUntil) continue;
             try
             {
                 using var scope = _scopes.CreateScope();
@@ -79,8 +100,47 @@ public sealed class WalkingRouteWorker : BackgroundService
             }
             catch (Exception exception)
             {
-                // The listing keeps its "Pending"/"Failed" status; an administrator can retry.
+                // The listing keeps its "Pending"/"Failed" status; the daily retry tries again.
                 _logger.LogError(exception, "Walking routes failed for apartment {ApartmentId}.", apartmentId);
+            }
+        }
+    }
+
+    /// <summary>Listings retried per day, leaving most of the daily quota for new uploads.</summary>
+    public const int DailyRetryLimit = 5;
+
+    /// <summary>
+    /// Once a day, after Google's daily quota resets (midnight Pacific, 08:00 UTC), listings on the
+    /// website whose walks are unfinished (waiting, partial or failed) are queued again, a few at a
+    /// time. A retry only asks Google for the missing parts, so this costs a handful of requests.
+    /// </summary>
+    private async Task DailyRetryLoopAsync(CancellationToken stoppingToken)
+    {
+        var lastRun = DateOnly.MinValue;
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                var now = DateTime.UtcNow;
+                if (now.Hour >= 8 && DateOnly.FromDateTime(now) != lastRun && now >= ApartmentWalkingRouteService.QuotaPausedUntil)
+                {
+                    lastRun = DateOnly.FromDateTime(now);
+                    using var scope = _scopes.CreateScope();
+                    var service = scope.ServiceProvider.GetRequiredService<ApartmentWalkingRouteService>();
+                    var ids = await service.UnfinishedListingsAsync(DailyRetryLimit, stoppingToken);
+                    foreach (var id in ids) _queue.Enqueue(id);
+                    if (ids.Count > 0) _logger.LogInformation("Walking routes: daily retry queued {Count} listing(s).", ids.Count);
+                }
+                await Task.Delay(TimeSpan.FromMinutes(30), stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception exception)
+            {
+                _logger.LogError(exception, "Walking routes daily retry failed.");
+                try { await Task.Delay(TimeSpan.FromMinutes(30), stoppingToken); } catch (OperationCanceledException) { return; }
             }
         }
     }
@@ -99,6 +159,40 @@ public sealed class ApartmentWalkingRouteService
 
     /// <summary>Walks longer than this also get a driving time (shown on out-of-town homes).</summary>
     private const int MaxWalkMinutes = 20;
+
+    /// <summary>
+    /// Universities measured per listing: only campuses within this straight-line distance (about an
+    /// hour's walk). Velven Match gives university points only up to an 18-minute walk, so farther
+    /// campuses cost Google requests for nothing (30 walks per listing before, about 11 now).
+    /// </summary>
+    public const double MaxUniversityKm = 4;
+
+    /// <summary>
+    /// Set when Google says the daily quota (set in Google Cloud) is used up: no request is sent
+    /// until it resets (midnight Pacific, about 08:00 UTC).
+    /// </summary>
+    public static DateTime QuotaPausedUntil { get; set; } = DateTime.MinValue;
+
+    private static DateTime NextQuotaReset(DateTime utcNow)
+    {
+        var reset = utcNow.Date.AddHours(8).AddMinutes(5);
+        return utcNow < reset ? reset : reset.AddDays(1);
+    }
+
+    /// <summary>Listings on the website whose walks are unfinished, oldest first.</summary>
+    public async Task<List<int>> UnfinishedListingsAsync(int limit, CancellationToken cancellationToken) =>
+        await _context.Apartments
+            .Where(item => item.IsApproved &&
+                           (item.Description == null || (!item.Description.Contains("Source: https://www.myhome.ge/") &&
+                                                         !item.Description.Contains("Source: https://home.ss.ge/"))) &&
+                           (item.WalkingRoutesStatus == WalkingRouteStatus.Pending ||
+                            item.WalkingRoutesStatus == WalkingRouteStatus.Partial ||
+                            item.WalkingRoutesStatus == WalkingRouteStatus.Failed))
+            .OrderBy(item => item.WalkingRoutesCalculatedAt ?? DateTime.MinValue)
+            .ThenBy(item => item.Id)
+            .Select(item => item.Id)
+            .Take(limit)
+            .ToListAsync(cancellationToken);
 
     private readonly AppDbContext _context;
     private readonly HttpClient _http;
@@ -269,6 +363,7 @@ public sealed class ApartmentWalkingRouteService
         }
         foreach (var university in UniversityDestinations.All)
         {
+            if (StraightLineKm(origin, new Point(university.Latitude, university.Longitude)) > MaxUniversityKm) continue;
             var key = "university:" + university.Id;
             destinations.Add(new Destination(key, "university", university.Name, new Point(university.Latitude, university.Longitude)));
             if (byKey.TryGetValue(key, out var saved) && WalkSettled(saved)) settledKeys.Add(key);
@@ -530,7 +625,21 @@ public sealed class ApartmentWalkingRouteService
         for (var attempt = 0; ; attempt++)
         {
             using var request = build();
+            if (DateTime.UtcNow < QuotaPausedUntil) throw new DailyQuotaExceededException();
             var response = await _http.SendAsync(request, cancellationToken);
+            if ((int)response.StatusCode == 429)
+            {
+                var body = await response.Content.ReadAsStringAsync(cancellationToken);
+                // "Quota exceeded ... limit 'SearchNearby requests per day'": the daily cap set in
+                // Google Cloud. Waiting seconds will not help; stop until it resets.
+                if (body.Contains("per day", StringComparison.OrdinalIgnoreCase) || body.Contains("PerDay", StringComparison.Ordinal))
+                {
+                    response.Dispose();
+                    QuotaPausedUntil = NextQuotaReset(DateTime.UtcNow);
+                    _logger.LogWarning("Google daily quota reached; walking routes paused until {Until:u}.", QuotaPausedUntil);
+                    throw new DailyQuotaExceededException();
+                }
+            }
             var retry = (int)response.StatusCode == 429 || (int)response.StatusCode >= 500;
             if (!retry || attempt >= waits.Length) return response;
             var wait = response.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(waits[attempt]);
@@ -627,6 +736,14 @@ public sealed class ApartmentWalkingRouteService
     private readonly record struct Point(double Latitude, double Longitude);
     private sealed record Destination(string Key, string Category, string? Name, Point Location);
 
+    private static double StraightLineKm(Point a, Point b)
+    {
+        static double Rad(double degrees) => degrees * Math.PI / 180;
+        var h = Math.Pow(Math.Sin(Rad(b.Latitude - a.Latitude) / 2), 2) +
+                Math.Cos(Rad(a.Latitude)) * Math.Cos(Rad(b.Latitude)) * Math.Pow(Math.Sin(Rad(b.Longitude - a.Longitude) / 2), 2);
+        return 2 * 6371 * Math.Asin(Math.Sqrt(h));
+    }
+
     /// <summary>The saved row knows where the place is (it was found earlier).</summary>
     private static bool PlaceKnown(ApartmentWalkingRoute row) => row.DestinationLatitude is not null && row.DestinationLongitude is not null;
 
@@ -679,6 +796,9 @@ public sealed class ApartmentWalkingRouteService
 /// Universities a student can choose in Velven Match (same ids as the website's list), with
 /// their main campus checked on Google Maps. Every listing gets a saved walk to each of them.
 /// </summary>
+/// <summary>Google's daily quota (set in Google Cloud) is used up until it resets.</summary>
+public sealed class DailyQuotaExceededException() : HttpRequestException("Google daily quota reached");
+
 public static class UniversityDestinations
 {
     public sealed record University(string Id, string Name, double Latitude, double Longitude);

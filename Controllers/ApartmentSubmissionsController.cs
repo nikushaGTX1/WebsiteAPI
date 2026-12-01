@@ -61,7 +61,8 @@ public sealed class ApartmentSubmissionsController(AppDbContext db, SupabaseStor
                 DealType = data.DealType == "For Rent" ? "Rent" : "Sale", OwnerName = form.OwnerName.Trim(), OwnerPhone = form.OwnerPhone.Trim(), OwnerEmail = form.OwnerEmail?.Trim(),
                 DataJson = JsonSerializer.Serialize(data, SubmissionProperty.Json), PhotoPathsJson = JsonSerializer.Serialize(paths), PublishedApartmentId = apartment.Id };
             db.OwnerSubmissions.Add(row); workflow.History(row, "submitted"); await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct);
-            walkingRoutes.Enqueue(apartment.Id);
+            // Walking times are measured when the listing is published (Send), not for every form
+            // sent: rejected and spam submissions cost no Google requests.
             return Ok(new { row.Id, row.Status });
         }
         catch
@@ -105,6 +106,7 @@ public sealed class ApartmentSubmissionsController(AppDbContext db, SupabaseStor
         if (row.Status != "approved" || !ApartmentSubmissionService.Verified(row.VerificationJson)) return Conflict(new { message = "გაგზავნამდე საჭიროა განაცხადის შემოწმება და დამტკიცება." });
         var count = await workflow.DistributeAsync(row, UserId, ct);
         await transaction.CommitAsync(ct); await cache.EvictByTagAsync("apartments", ct);
+        if (row.PublishedApartmentId is int publishedId) walkingRoutes.Enqueue(publishedId);
         return Ok(new { status = row.Status, matchedClients = count, sentAt = row.UpdatedAt, alreadySent = false });
     }
 
